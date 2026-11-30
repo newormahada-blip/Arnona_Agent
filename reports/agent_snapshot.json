@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-11-29T17:58:39.007307+00:00",
+ "generated_at": "2026-11-30T13:59:26.910359+00:00",
  "how_to_use": "Before adding a business: skip it if business_key(name, address) is in `keys`, or looks_like_same_business() matches a row at the same address_key (scripts/arnona_common.py). Pick `type` from `business_types`; only if none fits, write a new one.",
  "business_types": [
   "אדריכלות והנדסה",
@@ -586,6 +586,7 @@
   "יעקב רבינוביץ#אונגר ב מאה שערים|8",
   "יצחק כהן תוסייה#הרצל|112",
   "ירון מרגולין#בית לחם|106",
+  "ירושלים למחקרי מדיניות מכון#רדק|20",
   "ירושלמי לימור#גרמי ציון|21",
   "יריב סיקרון#גדעון האוזנר|55",
   "ישורון מספרה שרה#הנביא שמואל|15",
@@ -3924,6 +3925,12 @@
    "address": "רדק 19, ירושלים",
    "type": "ניקוי ספות",
    "address_key": "רדק|19"
+  },
+  {
+   "name": "מכון ירושלים למחקרי מדיניות",
+   "address": "רדק 20",
+   "type": "סקר דעת קהל / מחקר",
+   "address_key": "רדק|20"
   },
   {
    "name": "רוטנברג יחזקאל; נוט'",
