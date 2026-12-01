@@ -6,7 +6,7 @@ import { Send, Clock, ClipboardCheck, CheckCircle2 } from 'lucide-react'
 import { AppShell } from '@/components/AppShell'
 import { useRequireRole } from '@/lib/useRequireRole'
 import type { Business, SurveyRound } from '@/lib/types'
-import { fetchRounds, roundKey, roundLabel, formatRoundDate, NO_ROUND } from '@/lib/surveyRounds'
+import { fetchRounds, roundKey, roundLabel, formatRoundDate, NO_ROUND, ROUND_STATUS_LABEL } from '@/lib/surveyRounds'
 import { useBusinesses } from '@/lib/useBusinesses'
 import { Card, StatCard, Badge, Table, Thead, Tbody, Tr, Th, Td, EmptyState, CrossFilterBar, AnimatedNumber, LoadingMoreBanner, PageSkeleton } from '@/components/ui'
 import { useCrossFilter, chartItemProps } from '@/lib/useCrossFilter'
@@ -301,9 +301,10 @@ export default function SurveyTrackingPage() {
                     <Tr key={r.round} {...item} className={`${item.className} ${item['aria-pressed'] ? 'bg-brand/[0.06]' : ''}`}>
                       <Td className="font-semibold">
                         {label}
+                        {info && <span className="ms-1.5 text-[11px] font-semibold text-graphite">· {ROUND_STATUS_LABEL[info.status]}</span>}
                         {info?.note && <span className="block text-[11.5px] font-normal text-subtle">{info.note}</span>}
                       </Td>
-                      <Td className="num text-charcoal">{info ? formatRoundDate(info.sentAt) : '—'}</Td>
+                      <Td className="num text-charcoal">{info?.sentAt ? formatRoundDate(info.sentAt) : '—'}</Td>
                       <Td className="num">{r.sent}</Td>
                       <Td className="num">{r.reported} <span className="text-[11.5px] text-subtle">({r.completionPct}%)</span></Td>
                       <Td className="num font-semibold text-ink">{r.caught}</Td>

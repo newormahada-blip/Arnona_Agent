@@ -19,17 +19,27 @@ export interface Business {
   uploadSessionId: string
   sentToInspector: 'נשלח לסוקר' | 'לא נשלח לסוקר' | 'הוחלט לא לשלוח לסקר' | null
   surveyResultDetail: 'נמצא פער בסיווג' | 'נמצא פער שטח + סיווג' | 'נמצא פער שטח' | 'לא נמצא עסק/פער שטח' | null
-  /** Field-trip round the property was last sent to the surveyor in (survey_rounds.number); null = none. */
+  /**
+   * Field-trip round the property is assigned to (survey_rounds.number); null = none.
+   * A property in a round always matches the round's state: "לא נשלח" while the
+   * round is being planned, "נשלח לסוקר" once it went out (see surveyRounds.ts).
+   */
   surveyRound: number | null
   source: 'manual' | 'excel' | 'promotion'
 }
 
-/** One field trip (סבב יציאה לשטח): a numbered list of properties sent to the surveyor. */
+/** Where a field-trip round stands: being planned, out with the surveyor, or closed. */
+export type RoundStatus = 'planning' | 'sent' | 'done'
+
+/** One field trip (סבב יציאה לשטח): a numbered list of properties planned and sent together. */
 export interface SurveyRound {
   number: number
-  /** Day the round was sent (YYYY-MM-DD). */
+  status: RoundStatus
+  /** Day the round was sent to the field (YYYY-MM-DD); empty while it's being planned. */
   sentAt: string
   note: string
+  /** When the round was opened (ISO timestamp). */
+  createdAt: string
 }
 
 export interface UploadSession {

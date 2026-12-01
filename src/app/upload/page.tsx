@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { AlertCircle, AlertTriangle, ArrowLeft, Check, Copy, FileSpreadsheet, Info, Pencil, Plus, Upload, X } from 'lucide-react'
 import { AppShell } from '@/components/AppShell'
 import { useRequireRole } from '@/lib/useRequireRole'
-import type { Business, UploadSession } from '@/lib/types'
+import type { Business, SurveyRound, UploadSession } from '@/lib/types'
 import { mapSuspicionRatingToStatus } from '@/lib/types'
 import { SOURCE_LABEL, SOURCE_TONE, type BusinessSource } from '@/lib/sources'
 import { supabase, businessToDb, sessionToDb } from '@/lib/supabase'
@@ -18,8 +18,7 @@ import { clearCache } from '@/lib/cache'
 import { cleanAddress, type LocationMap } from '@/lib/geocode'
 import { placementFor, neighborhoodOf } from '@/lib/placement'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { markSentToInspector } from '@/lib/inspectorAssign'
-import { fetchRounds, nextRoundNumber, ensureRound, roundLabel } from '@/lib/surveyRounds'
+import { fetchRounds, createRound, assignToRound, roundLabel } from '@/lib/surveyRounds'
 import type { GeocodeQueue } from '@/lib/geocodeQueue'
 import { fetchLocations, createLocationQueue } from '@/lib/locations'
 import { parseExcelFile, ParseCancelled } from '@/lib/excel/parseInWorker'
@@ -555,6 +554,17 @@ export default function UploadPage() {
   const [checking, setChecking] = useState(false)
   const [validation, setValidation] = useState<ValidationResult | null>(null)
   const [autoAssign, setAutoAssign] = useState(false)
+  // Rounds still being planned; the automatic assignment puts the new high-rated
+  // properties in the chosen one ('new' opens a new round).
+  const [planningRounds, setPlanningRounds] = useState<SurveyRound[]>([])
+  const [assignRound, setAssignRound] = useState<string>('new')
+  useEffect(() => {
+    fetchRounds().then(list => {
+      const planning = list.filter(r => r.status === 'planning')
+      setPlanningRounds(planning)
+      if (planning[0]) setAssignRound(String(planning[0].number))
+    })
+  }, [])
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [progress, setProgress] = useState<SaveProgress | null>(null)
@@ -885,14 +895,21 @@ export default function UploadPage() {
       if (autoAssign) {
         const highIds = toAdd.filter(b => b.suspicionRating === 'גבוה').map(b => b.id)
         if (highIds.length > 0) {
-          // An automatic assignment opens a new field-trip round of its own.
-          const roundNumber = nextRoundNumber(await fetchRounds())
-          const ensured = await ensureRound(roundNumber, 'הקצאה אוטומטית בהעלאת דוח')
-          if ('error' in ensured) throw new Error(`הנכסים נוספו אך פתיחת סבב לסוקר נכשלה: ${ensured.error}`)
-          const assignErr = await markSentToInspector(highIds, roundNumber)
-          if (assignErr) throw new Error(`הנכסים נוספו אך ההקצאה לסוקר נכשלה: ${assignErr.message}`)
+          // Assigned to a round that's still being planned: the properties stay
+          // "לא נשלח" until the round is sent from the rounds page.
+          let round = planningRounds.find(r => String(r.number) === assignRound)
+          if (!round) {
+            const created = await createRound(await fetchRounds(), 'נכסים בדירוג גבוה מהעלאת דוח')
+            if ('error' in created) throw new Error(`הנכסים נוספו אך פתיחת סבב נכשלה: ${created.error}`)
+            round = created.ok
+            const opened = created.ok
+            setPlanningRounds(prev => [opened, ...prev])
+            setAssignRound(String(opened.number))
+          }
+          const res = await assignToRound(highIds, round)
+          if ('error' in res) throw new Error(`הנכסים נוספו אך השיוך לסבב נכשל: ${res.error}`)
           assigned = highIds.length
-          assignedRound = roundNumber
+          assignedRound = round.number
         }
       }
 
@@ -1368,10 +1385,14 @@ export default function UploadPage() {
               <div className="rounded-xl p-4 bg-brand/[0.05] border border-brand/20 flex items-start gap-3">
                 <Info size={17} className="text-brand shrink-0 mt-0.5" strokeWidth={1.9} />
                 <div className="flex-1 text-[12.5px] text-ink leading-relaxed">
-                  <strong className="font-bold">הקצאה אוטומטית:</strong> שלח את כל הנכסים החדשים בדירוג &quot;גבוה&quot; ישירות לתוכנית העבודה של הסוקר.
-                  <div className="flex items-center gap-2.5 mt-2.5">
+                  <strong className="font-bold">שיוך אוטומטי לסבב:</strong> כל הנכסים החדשים בדירוג &quot;גבוה&quot; ישויכו לסבב שנמצא בתכנון. הם יישלחו לסוקר רק כששולחים את הסבב מעמוד &quot;ניהול סבבים&quot;.
+                  <div className="flex items-center gap-2.5 mt-2.5 flex-wrap">
                     <Toggle checked={autoAssign} onChange={setAutoAssign} />
-                    <span className="font-semibold"><span className="num">{highCount}</span> נכסים יוקצו</span>
+                    <span className="font-semibold"><span className="num">{highCount}</span> נכסים ישויכו ל-</span>
+                    <Select value={assignRound} onChange={e => setAssignRound(e.target.value)} disabled={!autoAssign} aria-label="סבב לשיוך" className="h-9 text-[12.5px] px-2.5">
+                      {planningRounds.map(r => <option key={r.number} value={String(r.number)}>{roundLabel(r.number)}{r.note ? ` · ${r.note}` : ''}</option>)}
+                      <option value="new">סבב חדש</option>
+                    </Select>
                   </div>
                 </div>
               </div>
@@ -1445,7 +1466,7 @@ export default function UploadPage() {
                 <>נוספו <span className="num font-bold text-ink"><AnimatedNumber value={doneSummary.added} /></span> עסקים חדשים מתוך {doneSummary.fileName}</>
               )}
               {doneSummary.skipped > 0 && <> · <span className="num font-bold"><AnimatedNumber value={doneSummary.skipped} /></span> כפולים דולגו</>}
-              {doneSummary.assigned > 0 && <> · <span className="num font-bold text-brand"><AnimatedNumber value={doneSummary.assigned} /></span> הוקצו אוטומטית לסוקר{doneSummary.assignedRound && <> (<span className="num">{roundLabel(doneSummary.assignedRound)}</span>)</>}</>}
+              {doneSummary.assigned > 0 && <> · <span className="num font-bold text-brand"><AnimatedNumber value={doneSummary.assigned} /></span> שויכו ל<span className="num">{roundLabel(doneSummary.assignedRound)}</span> (בתכנון)</>}
             </p>
             {mode === 'file' && doneSummary.files.length > 1 && (
               <ul className="w-full max-w-md text-start text-[12.5px] flex flex-col divide-y divide-hairline border border-hairline rounded-xl px-3.5">

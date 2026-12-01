@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect } from 'react'
 import * as XLSX from 'xlsx'
-import { Search, SlidersHorizontal, X, Download, Send, BarChart3, HelpCircle, ScanEye, ChevronDown, ChevronLeft, Trash2 } from 'lucide-react'
+import { Search, SlidersHorizontal, X, Download, BarChart3, ScanEye, ChevronDown, ChevronLeft, Trash2, Route } from 'lucide-react'
 import { AppShell } from '@/components/AppShell'
 import { useRequireRole } from '@/lib/useRequireRole'
 import type { Business } from '@/lib/types'
@@ -10,8 +10,7 @@ import { mapSuspicionRatingToStatus } from '@/lib/types'
 import { supabase, businessToDb } from '@/lib/supabase'
 import { useBusinesses } from '@/lib/useBusinesses'
 import { SOURCE_LABEL, SOURCE_OPTIONS, SOURCE_TONE } from '@/lib/sources'
-import { markSentToInspector } from '@/lib/inspectorAssign'
-import { fetchRounds, nextRoundNumber, ensureRound, roundLabel, roundKey, formatRoundDate, NO_ROUND } from '@/lib/surveyRounds'
+import { fetchRounds, roundLabel, roundKey, formatRoundDate, NO_ROUND, ROUND_STATUS_LABEL } from '@/lib/surveyRounds'
 import { JERUSALEM_NEIGHBORHOODS } from '@/lib/neighborhoods'
 import { setCache } from '@/lib/cache'
 import { formatDate, parseUploadDate } from '@/lib/dateUtils'
@@ -71,7 +70,7 @@ const COLUMNS: { key: SortKey | null; label: string; width: string; accessor?: (
   { key: 'linksCount', label: 'קישורים', width: '6%', accessor: b => linkCount(b) },
   { key: 'suspicionRating', label: 'דירוג', width: '9%', accessor: b => ALL_RATINGS.indexOf(b.suspicionRating) },
   { key: 'uploadDate', label: 'תאריך · מקור', width: '9%', accessor: b => parseUploadDate(b.uploadDate)?.getTime() ?? 0 },
-  { key: 'sentToInspector', label: 'סוקר', width: '13%', accessor: b => `${b.sentToInspector ?? ''}|${String(b.surveyRound ?? 0).padStart(5, '0')}` },
+  { key: 'sentToInspector', label: 'סטטוס סוקר · סבב', width: '13%', accessor: b => `${b.sentToInspector ?? ''}|${String(b.surveyRound ?? 0).padStart(5, '0')}` },
   { key: 'surveyResultDetail', label: 'תוצאת סקר', width: '13%', accessor: b => b.surveyResultDetail ?? '' },
 ]
 
@@ -114,10 +113,9 @@ export default function BusinessesPage() {
   const [sourceFilter, setSourceFilter] = useState('הכל')
   const [surveyFilter, setSurveyFilter] = useState('הכל')
   const [roundFilter, setRoundFilter] = useState('הכל')
-  // Field-trip rounds (newest first) and the "send to surveyor" dialog, which
-  // asks which round the selected properties go out in.
+  // Field-trip rounds (newest first), for the round filter. Rounds, surveyor
+  // status and survey results are managed on /rounds — this page only shows them.
   const [rounds, setRounds] = useState<SurveyRound[]>([])
-  const [sendDialog, setSendDialog] = useState<{ round: string; note: string } | null>(null)
   useEffect(() => { fetchRounds().then(setRounds) }, [])
   // The surveyor's in-app field reports, by property (newest first), and the
   // stored address coordinates used for the Street View link.
@@ -133,7 +131,6 @@ export default function BusinessesPage() {
   const [now] = useState(() => Date.now())
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [intakeOpen, setIntakeOpen] = useState(false)
-  const [sendHelpOpen, setSendHelpOpen] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
   // Below the md breakpoint the table becomes a list of cards (only one of
   // the two is rendered, so a long list isn't built twice).
@@ -147,11 +144,8 @@ export default function BusinessesPage() {
   }, [])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editForm, setEditForm] = useState<Partial<Business>>({})
-  const [updating, setUpdating] = useState<string | null>(null)
-  const [bulkUpdating, setBulkUpdating] = useState(false)
   const [sortKey, setSortKey] = useState<SortKey | null>(null)
   const [sortDir, setSortDir] = useState<SortDir>('asc')
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
 
 
   const types = useMemo(() => [...new Set(businesses.map(b => b.type).filter(Boolean))].sort(), [businesses])
@@ -160,7 +154,7 @@ export default function BusinessesPage() {
   // agent's reports — are marked "(חדש)" in the type filter.
   const newTypeNames = useMemo(() => new Set(businessTypes.filter(t => isNewType(t, now)).map(t => t.name)), [businessTypes, now])
   const neighborhoods = useMemo(() => [...new Set(businesses.map(b => b.neighborhood).filter(Boolean))].sort(), [businesses])
-  // Properties per round, for the round filter and the send dialog.
+  // Properties per round, for the round filter.
   const roundCounts = useMemo(() => {
     const m = new Map<number, number>()
     businesses.forEach(b => { if (b.surveyRound) m.set(b.surveyRound, (m.get(b.surveyRound) ?? 0) + 1) })
@@ -217,11 +211,6 @@ export default function BusinessesPage() {
     return result
   }, [filtered, sortKey, sortDir])
 
-  // Selections that have scrolled out of the current filter stay selected in
-  // state but shouldn't count toward the visible "X נבחרו" toolbar.
-  const visibleSelectedIds = useMemo(() => sorted.filter(b => selectedIds.has(b.id)).map(b => b.id), [sorted, selectedIds])
-  const allVisibleSelected = sorted.length > 0 && visibleSelectedIds.length === sorted.length
-
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
       setSortDir(d => d === 'asc' ? 'desc' : 'asc')
@@ -229,53 +218,6 @@ export default function BusinessesPage() {
       setSortKey(key)
       setSortDir('asc')
     }
-  }
-
-  function toggleSelected(id: string) {
-    setSelectedIds(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  function toggleSelectAllVisible() {
-    setSelectedIds(prev => {
-      const next = new Set(prev)
-      if (allVisibleSelected) sorted.forEach(b => next.delete(b.id))
-      else sorted.forEach(b => next.add(b.id))
-      return next
-    })
-  }
-
-  function openSendDialog() {
-    if (visibleSelectedIds.length === 0) return
-    setSendDialog({ round: String(nextRoundNumber(rounds, businesses)), note: '' })
-  }
-
-  async function bulkSendToInspector() {
-    const ids = visibleSelectedIds
-    if (ids.length === 0 || !sendDialog) return
-    const round = Number(sendDialog.round)
-    if (!Number.isInteger(round) || round < 1) { alert('מספר סבב חייב להיות מספר שלם חיובי'); return }
-    setBulkUpdating(true)
-    const ensured = await ensureRound(round, sendDialog.note)
-    const error = 'error' in ensured ? { message: ensured.error } : await markSentToInspector(ids, round)
-    if (!error) {
-      setBusinesses(prev => {
-        const next = prev.map(b => ids.includes(b.id) ? { ...b, sentToInspector: 'נשלח לסוקר' as const, surveyRound: round } : b)
-        setCache('businesses', next)
-        return next
-      })
-      if ('round' in ensured) setRounds(prev => [ensured.round, ...prev.filter(r => r.number !== round)].sort((a, b) => b.number - a.number))
-      setSelectedIds(new Set())
-      setSendDialog(null)
-      toast(`${ids.length === 1 ? 'נכס אחד נשלח לסוקר' : `${ids.length.toLocaleString('he')} נכסים נשלחו לסוקר`} · ${roundLabel(round)}`)
-    } else {
-      alert(`שגיאה בשליחה לסוקר: ${error.message}`)
-    }
-    setBulkUpdating(false)
   }
 
   function exportToExcel() {
@@ -291,52 +233,6 @@ export default function BusinessesPage() {
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'נתונים')
     XLSX.writeFile(wb, 'נתוני_עסקים.xlsx')
-  }
-
-  async function updateInspectorStatus(id: string, status: typeof INSPECTOR_OPTIONS[number]) {
-    setUpdating(id)
-    const business = businesses.find(b => b.id === id)
-    if (business) {
-      // A single property sent without a round joins the latest round (or
-      // opens round 1); one moved away keeps its round as history.
-      let surveyRound = business.surveyRound
-      if (status === 'נשלח לסוקר' && !surveyRound) {
-        const target = rounds[0]?.number ?? nextRoundNumber(rounds, businesses)
-        const ensured = await ensureRound(target)
-        if ('error' in ensured) { alert(`שגיאה בשיוך לסבב: ${ensured.error}`); setUpdating(null); return }
-        if (!rounds.some(r => r.number === target)) setRounds(prev => [ensured.round, ...prev])
-        surveyRound = target
-      }
-      const updated = { ...business, sentToInspector: status, surveyRound }
-      const { error } = await supabase.from('businesses').update(businessToDb(updated)).eq('id', id)
-      if (!error) {
-        setBusinesses(prev => {
-          const next = prev.map(b => b.id === id ? updated : b)
-          setCache('businesses', next)
-          return next
-        })
-        toast(`${business.name}: ${status}${status === 'נשלח לסוקר' && surveyRound ? ` · ${roundLabel(surveyRound)}` : ''}`)
-      }
-    }
-    setUpdating(null)
-  }
-
-  async function updateSurveyResult(id: string, value: string) {
-    setUpdating(id)
-    const business = businesses.find(b => b.id === id)
-    if (business) {
-      const updated = { ...business, surveyResultDetail: (value || null) as Business['surveyResultDetail'] }
-      const { error } = await supabase.from('businesses').update(businessToDb(updated)).eq('id', id)
-      if (!error) {
-        setBusinesses(prev => {
-          const next = prev.map(b => b.id === id ? updated : b)
-          setCache('businesses', next)
-          return next
-        })
-        toast(value ? `תוצאת הסקר של ${business.name} נשמרה` : `תוצאת הסקר של ${business.name} נמחקה`)
-      }
-    }
-    setUpdating(null)
   }
 
   async function deleteBusiness(id: string) {
@@ -374,7 +270,11 @@ export default function BusinessesPage() {
       ...original, ...editForm, name, address,
       arnonaStatus: mapSuspicionRatingToStatus(editForm.suspicionRating ?? original.suspicionRating),
     }
-    const { error } = await supabase.from('businesses').update(businessToDb(updated)).eq('id', editingId)
+    // Surveyor status, round and survey result belong to /rounds; leaving them
+    // out keeps an edit here from overwriting a change made there meanwhile.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { sent_to_inspector, survey_round, survey_result_detail, ...row } = businessToDb(updated)
+    const { error } = await supabase.from('businesses').update(row).eq('id', editingId)
     if (error) { alert(`שגיאה בשמירה: ${error.message}`); return }
 
     setBusinesses(prev => {
@@ -536,39 +436,10 @@ export default function BusinessesPage() {
             >
               ייצוא לאקסל
             </Button>
-            <button
-              type="button"
-              onClick={() => setSendHelpOpen(o => !o)}
-              aria-expanded={sendHelpOpen}
-              title="איך שולחים נכס לסוקר?"
-              className={`h-9 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-[12.5px] font-semibold cursor-pointer ${sendHelpOpen ? 'bg-brand/10 text-brand' : 'text-graphite hover:bg-canvas hover:text-brand'}`}
-            >
-              <HelpCircle size={17} strokeWidth={1.8} />
-              שליחה לסוקר
-            </button>
+            <Button variant="secondary" href="/rounds" icon={<Route size={15} strokeWidth={1.9} />}>
+              ניהול סבבים ושליחה לסוקר
+            </Button>
           </div>
-
-          {sendHelpOpen && (
-            <div className="mt-3.5 p-4 rounded-xl bg-brand/[0.05] border border-brand/20 text-[13px] text-ink leading-relaxed">
-              <div className="flex items-center justify-between gap-3 mb-2">
-                <span className="text-[14px] font-bold">איך שולחים נכס לסוקר?</span>
-                <button type="button" onClick={() => setSendHelpOpen(false)} aria-label="סגירה" className="text-subtle hover:text-ink cursor-pointer">
-                  <X size={16} strokeWidth={1.9} />
-                </button>
-              </div>
-              <ul className="list-disc ps-5 flex flex-col gap-1.5">
-                <li><strong className="font-semibold">נכס בודד:</strong> בעמודת &quot;סוקר&quot; בוחרים &quot;נשלח לסוקר&quot;. השינוי נשמר מיד.</li>
-                <li><strong className="font-semibold">כמה נכסים יחד:</strong> מסמנים את הנכסים בתיבות הסימון בצד ימין של הטבלה (התיבה שבכותרת מסמנת את כל המוצגים כרגע, גם אחרי סינון), ולוחצים &quot;שלח לסוקר&quot; בפס הכחול שמופיע מעל הטבלה.</li>
-                <li><strong className="font-semibold">סבב יציאה לשטח:</strong> בכל שליחה בוחרים מספר סבב (מוצע אוטומטית הסבב הבא, ואפשר להזין מספר של סבב קיים כדי להוסיף אליו). נכס בודד שנשלח מעמודת &quot;סוקר&quot; מצטרף לסבב האחרון. התוצאות לכל סבב מופיעות בעמוד &quot;מעקב תוצאות סקר&quot;.</li>
-                <li><strong className="font-semibold">בזמן העלאת דוח:</strong> בעמוד &quot;העלאת דוח חדש&quot;, המתג &quot;הקצאה אוטומטית&quot; שולח לסוקר את כל הנכסים החדשים בדירוג &quot;גבוה&quot;.</li>
-              </ul>
-              <div className="mt-3 pt-3 border-t border-brand/15 flex flex-col gap-1 text-[12.5px] text-charcoal">
-                <span>הנכס יופיע לסוקר בעמוד &quot;תוכנית עבודה&quot; שלו, מקובץ לפי שכונה, עד שתוזן לו תוצאת סקר.</span>
-                <span>לא נשלחת התראה או מייל: הסוקר יראה את הנכס כשייכנס לעמוד או ירענן אותו.</span>
-                <span>לביטול, מחזירים בעמודת &quot;סוקר&quot; ל&quot;לא נשלח לסוקר&quot;. את התוצאה מהשטח מזינים בעמודת &quot;תוצאת סקר&quot;.</span>
-              </div>
-            </div>
-          )}
 
           {filtersOpen && (
             <div className="flex items-center gap-3 flex-wrap mt-3.5 pt-3.5 border-t border-hairline">
@@ -602,7 +473,7 @@ export default function BusinessesPage() {
                 <option value="הכל">כל הסבבים</option>
                 {rounds.map(r => (
                   <option key={r.number} value={String(r.number)}>
-                    {roundLabel(r.number)} · {formatRoundDate(r.sentAt)} ({(roundCounts.get(r.number) ?? 0).toLocaleString('he')})
+                    {roundLabel(r.number)} · {r.sentAt ? formatRoundDate(r.sentAt) : ROUND_STATUS_LABEL[r.status]} ({(roundCounts.get(r.number) ?? 0).toLocaleString('he')})
                   </option>
                 ))}
                 <option value={NO_ROUND}>{NO_ROUND}</option>
@@ -649,101 +520,6 @@ export default function BusinessesPage() {
         </Card>
 
 
-        {visibleSelectedIds.length > 0 && (
-          <div className="flex items-center gap-3 px-4 py-3 bg-brand/[0.06] border border-brand/25 rounded-xl flex-wrap">
-            <span className="text-[13px] font-semibold text-ink"><span className="num">{visibleSelectedIds.length}</span> נבחרו</span>
-            <Button
-              variant="primary"
-              icon={<Send size={14} strokeWidth={1.9} />}
-              onClick={openSendDialog}
-              disabled={bulkUpdating}
-              className="h-9"
-            >
-              שלח לסוקר
-            </Button>
-            <Button variant="ghost" onClick={() => setSelectedIds(new Set())} className="h-9">בטל בחירה</Button>
-          </div>
-        )}
-
-        {sendDialog && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 animate-fade-in"
-            onClick={() => { if (!bulkUpdating) setSendDialog(null) }}
-          >
-            <form
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="send-round-title"
-              onClick={e => e.stopPropagation()}
-              onSubmit={e => { e.preventDefault(); bulkSendToInspector() }}
-              className="w-full max-w-sm bg-surface rounded-2xl shadow-xl p-5 flex flex-col gap-4"
-            >
-              <div>
-                <h2 id="send-round-title" className="text-[16px] font-bold text-ink">שליחה לסוקר</h2>
-                <p className="text-[13px] text-graphite mt-1">
-                  <span className="num font-semibold text-ink">{visibleSelectedIds.length.toLocaleString('he')}</span> נכסים ייצאו לשטח בסבב:
-                </p>
-              </div>
-              <div>
-                <label htmlFor="send-round-number" className="block text-[12px] font-semibold text-charcoal mb-1">מספר סבב</label>
-                <Input
-                  id="send-round-number"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  step={1}
-                  required
-                  autoFocus
-                  value={sendDialog.round}
-                  onChange={e => setSendDialog(d => d && { ...d, round: e.target.value })}
-                  className="w-full num"
-                />
-                {(() => {
-                  const existing = rounds.find(r => r.number === Number(sendDialog.round))
-                  return (
-                    <p className="text-[12px] mt-1.5 text-subtle">
-                      {existing
-                        ? <>הנכסים יתווספו ל<span className="font-semibold text-brand">{roundLabel(existing.number)}</span> הקיים (נשלח <span className="num">{formatRoundDate(existing.sentAt)}</span>, <span className="num">{(roundCounts.get(existing.number) ?? 0).toLocaleString('he')}</span> נכסים)</>
-                        : 'ייפתח סבב חדש עם תאריך היום'}
-                    </p>
-                  )
-                })()}
-              </div>
-              <div>
-                <label htmlFor="send-round-note" className="block text-[12px] font-semibold text-charcoal mb-1">הערה לסבב (לא חובה)</label>
-                <Input
-                  id="send-round-note"
-                  value={sendDialog.note}
-                  onChange={e => setSendDialog(d => d && { ...d, note: e.target.value })}
-                  placeholder="למשל: גילה ופסגת זאב"
-                  className="w-full"
-                />
-              </div>
-              {rounds.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {rounds.slice(0, 6).map(r => (
-                    <button
-                      key={r.number}
-                      type="button"
-                      onClick={() => setSendDialog(d => d && { ...d, round: String(r.number) })}
-                      title={r.note || undefined}
-                      className={`num h-7 px-2.5 rounded-full text-[12px] font-semibold cursor-pointer border ${Number(sendDialog.round) === r.number ? 'bg-brand text-white border-brand' : 'bg-canvas text-charcoal border-hairline hover:border-brand/40'}`}
-                    >
-                      {roundLabel(r.number)} · {formatRoundDate(r.sentAt)}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="flex gap-2">
-                <Button type="submit" icon={<Send size={14} strokeWidth={1.9} />} disabled={bulkUpdating}>
-                  {bulkUpdating ? 'שולח...' : 'שלח לסוקר'}
-                </Button>
-                <Button type="button" variant="secondary" onClick={() => setSendDialog(null)} disabled={bulkUpdating}>ביטול</Button>
-              </div>
-            </form>
-          </div>
-        )}
-
         {businesses.length === 0 ? (
           <Card>
             <EmptyState title="אין עסקים במערכת" action={<Button href="/upload">העלאת דוח ראשון</Button>} />
@@ -753,8 +529,6 @@ export default function BusinessesPage() {
             {isPhone ? (
               <div className="flex flex-col">
                 <div className="flex items-center gap-2 px-3 py-2.5 bg-canvas border-b border-hairline">
-                  <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible} aria-label="בחר הכל" className="w-5 h-5 accent-[#024ad8] cursor-pointer" />
-                  <span className="text-[12.5px] text-graphite">בחר הכל</span>
                   <Select
                     value={sortKey ? `${sortKey}:${sortDir}` : ''}
                     onChange={e => {
@@ -780,7 +554,6 @@ export default function BusinessesPage() {
                   return (
                     <div key={b.id} style={{ ['--i' as string]: index }} className={`${index < STAGGER_ROWS ? 'row-in' : ''} border-b border-hairline ${open ? 'bg-canvas' : ''}`}>
                       <div className="flex items-start gap-2.5 px-3 pt-3">
-                        <input type="checkbox" checked={selectedIds.has(b.id)} onChange={() => toggleSelected(b.id)} aria-label={`בחר ${b.name}`} className="mt-0.5 w-5 h-5 accent-[#024ad8] cursor-pointer shrink-0" />
                         <button type="button" onClick={() => setExpanded(open ? null : b.id)} aria-expanded={open} className="flex-1 min-w-0 text-start cursor-pointer">
                           <span className="block text-[14.5px] font-bold text-ink leading-snug">{b.name}</span>
                           <span className="block text-[12.5px] text-graphite mt-0.5">{[b.type, b.address, b.neighborhood].filter(Boolean).join(' · ')}</span>
@@ -793,31 +566,9 @@ export default function BusinessesPage() {
                         </button>
                         <ChevronDown size={18} className={`text-subtle shrink-0 mt-1 transition-transform ${open ? 'rotate-180' : ''}`} />
                       </div>
-                      <div className="grid grid-cols-2 gap-2 px-3 pt-2.5 pb-3">
-                        <Select
-                          value={b.sentToInspector ?? 'לא נשלח לסוקר'}
-                          onChange={e => updateInspectorStatus(b.id, e.target.value as typeof INSPECTOR_OPTIONS[number])}
-                          disabled={updating === b.id}
-                          aria-label="סוקר"
-                          className="h-10 text-[12.5px] px-2 min-w-0 w-full"
-                        >
-                          {INSPECTOR_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-                        </Select>
-                        <Select
-                          value={b.surveyResultDetail ?? ''}
-                          onChange={e => updateSurveyResult(b.id, e.target.value)}
-                          disabled={updating === b.id}
-                          aria-label="תוצאת סקר"
-                          className="h-10 text-[12.5px] px-2 min-w-0 w-full"
-                        >
-                          <option value="">תוצאת סקר: —</option>
-                          {SURVEY_RESULT_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-                        </Select>
-                        {!b.surveyResultDetail && reports.has(b.id) && (
-                          <button type="button" onClick={() => setExpanded(b.id)} className="col-span-2 justify-self-start cursor-pointer">
-                            <Badge tone="clear">דווח מהשטח · ממתין להחלטה</Badge>
-                          </button>
-                        )}
+                      <div className="flex items-center gap-1.5 flex-wrap px-3 pt-2 pb-3 text-[12px]">
+                        <StatusBadge b={b} />
+                        <ResultBadge b={b} reported={reports.has(b.id)} />
                       </div>
                       {open && (
                         <div className="px-3 pb-4">
@@ -836,10 +587,7 @@ export default function BusinessesPage() {
               <table className="w-full table-fixed border-collapse text-[13px] min-w-[860px]">
                 <thead>
                   <tr className="bg-canvas border-b border-hairline">
-                    <th className="px-2.5 py-2.5 w-9">
-                      <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible} className="w-4 h-4 accent-[#024ad8] cursor-pointer" />
-                    </th>
-                    <th className="w-6" />
+                    <th className="w-8" />
                     {COLUMNS.map(c => (
                       <th
                         key={c.key}
@@ -855,7 +603,7 @@ export default function BusinessesPage() {
                 </thead>
                 <tbody className="divide-y divide-hairline">
                   {sorted.length === 0 ? (
-                    <tr><td colSpan={12} className="text-center py-12 text-graphite">לא נמצאו תוצאות</td></tr>
+                    <tr><td colSpan={11} className="text-center py-12 text-graphite">לא נמצאו תוצאות</td></tr>
                   ) : sorted.map((b, index) => (
                     <RowGroup key={b.id}>
                       <tr
@@ -863,10 +611,7 @@ export default function BusinessesPage() {
                         className={`${index < STAGGER_ROWS ? 'row-in' : ''} cursor-pointer transition-colors ${expanded === b.id ? 'bg-canvas' : 'hover:bg-canvas/60'}`}
                         onClick={() => setExpanded(expanded === b.id ? null : b.id)}
                       >
-                        <td className="px-2.5 py-3" onClick={e => e.stopPropagation()}>
-                          <input type="checkbox" checked={selectedIds.has(b.id)} onChange={() => toggleSelected(b.id)} className="w-4 h-4 accent-[#024ad8] cursor-pointer" />
-                        </td>
-                        <td className="text-subtle">{expanded === b.id ? <ChevronDown size={14} /> : <ChevronLeft size={14} />}</td>
+                        <td className="ps-3 text-subtle">{expanded === b.id ? <ChevronDown size={14} /> : <ChevronLeft size={14} />}</td>
                         <td className="px-2 py-3 font-semibold text-ink break-words">{b.name}</td>
                         <td className="px-2 py-3 text-charcoal break-words">{b.type}</td>
                         <td className="px-2 py-3 text-charcoal break-words">
@@ -882,34 +627,11 @@ export default function BusinessesPage() {
                           <span className="block text-graphite text-[12px] mb-1">{formatDate(b.uploadDate)}</span>
                           <Badge tone={SOURCE_TONE[b.source]}>{SOURCE_LABEL[b.source]}</Badge>
                         </td>
-                        <td className="px-2 py-3" onClick={e => e.stopPropagation()}>
-                          <Select
-                            value={b.sentToInspector ?? 'לא נשלח לסוקר'}
-                            onChange={e => updateInspectorStatus(b.id, e.target.value as typeof INSPECTOR_OPTIONS[number])}
-                            disabled={updating === b.id}
-                            title={b.sentToInspector ?? 'לא נשלח לסוקר'}
-                            className="h-9 w-full min-w-0 text-[12.5px] px-2"
-                          >
-                            {INSPECTOR_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
-                          </Select>
-                          {b.surveyRound && <span className="num block mt-1 text-[11.5px] font-semibold text-brand">{roundLabel(b.surveyRound)}</span>}
+                        <td className="px-2 py-3">
+                          <StatusBadge b={b} />
                         </td>
-                        <td className="px-2.5 py-3" onClick={e => e.stopPropagation()}>
-                          <Select
-                            value={b.surveyResultDetail ?? ''}
-                            onChange={e => updateSurveyResult(b.id, e.target.value)}
-                            disabled={updating === b.id}
-                            title={b.surveyResultDetail ?? ''}
-                            className="h-9 w-full min-w-0 text-[12.5px] px-2"
-                          >
-                            <option value="">—</option>
-                            {SURVEY_RESULT_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-                          </Select>
-                          {!b.surveyResultDetail && reports.has(b.id) && (
-                            <button type="button" onClick={() => setExpanded(b.id)} className="mt-1 block cursor-pointer">
-                              <Badge tone="clear">דווח מהשטח · ממתין להחלטה</Badge>
-                            </button>
-                          )}
+                        <td className="px-2 py-3">
+                          <ResultBadge b={b} reported={reports.has(b.id)} />
                         </td>
                         <td className="px-1 py-3 text-center">
                           <button onClick={e => { e.stopPropagation(); deleteBusiness(b.id) }} className="text-subtle hover:text-high" title="מחק">
@@ -920,7 +642,7 @@ export default function BusinessesPage() {
 
                       {expanded === b.id && (
                         <tr className="bg-canvas">
-                          <td colSpan={12} className="px-8 py-5">
+                          <td colSpan={11} className="px-8 py-5">
                             {renderDetails(b)}
                           </td>
                         </tr>
@@ -946,4 +668,24 @@ export default function BusinessesPage() {
 // `<>` shorthand doesn't accept a key prop at all.
 function RowGroup({ children }: { children: React.ReactNode }) {
   return <>{children}</>
+}
+
+const STATUS_TONE: Record<string, BadgeTone> = { 'נשלח לסוקר': 'brand', 'הוחלט לא לשלוח לסקר': 'mid' }
+
+// Read-only surveyor status, with the round under it.
+function StatusBadge({ b }: { b: Business }) {
+  const status = inspectorStatus(b)
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <Badge tone={STATUS_TONE[status] ?? 'neutral'}>{status}</Badge>
+      {b.surveyRound && <span className="num text-[11.5px] font-semibold text-brand">{roundLabel(b.surveyRound)}</span>}
+    </span>
+  )
+}
+
+// Read-only survey result; a field report still awaiting a decision is marked.
+function ResultBadge({ b, reported }: { b: Business; reported: boolean }) {
+  if (b.surveyResultDetail) return <span className="text-[12.5px] text-ink break-words">{b.surveyResultDetail}</span>
+  if (reported) return <Badge tone="clear">דווח מהשטח · ממתין להחלטה</Badge>
+  return <span className="text-subtle">—</span>
 }

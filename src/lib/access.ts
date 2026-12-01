@@ -1,6 +1,6 @@
 import type { RoleId } from './roles'
 import type { LucideIcon } from 'lucide-react'
-import { LayoutDashboard, Map, BarChart3, ClipboardCheck, Route, Table2, FolderOpen, Upload } from 'lucide-react'
+import { LayoutDashboard, Map, BarChart3, ClipboardCheck, Route, Table2, FolderOpen, Upload, Layers } from 'lucide-react'
 
 export interface NavItem {
   href: string
@@ -27,6 +27,7 @@ const SURVEYOR_ROUTES: NavItem[] = [
 
 const EMPLOYEE_ONLY_ROUTES: NavItem[] = [
   { href: '/businesses', label: 'כלל הנתונים', icon: Table2, group: 'ניהול נתונים' },
+  { href: '/rounds', label: 'ניהול סבבים', icon: Layers, group: 'ניהול נתונים' },
   { href: '/files', label: 'קבצים שהועלו', icon: FolderOpen, group: 'ניהול נתונים' },
   { href: '/upload', label: 'העלאת דוח חדש', icon: Upload, group: 'ניהול נתונים' },
 ]
@@ -44,6 +45,7 @@ export const ROUTE_ACCESS: Record<string, RoleId[]> = {
   '/survey-tracking': ['employee', 'manager'],
   '/work-plan': ['surveyor'],
   '/businesses': ['employee'],
+  '/rounds': ['employee'],
   '/files': ['employee'],
   '/upload': ['employee'],
 }
