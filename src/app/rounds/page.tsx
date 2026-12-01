@@ -12,7 +12,8 @@ import {
   setSurveyorStatus, setSurveyResult, roundLabel, roundKey, formatRoundDate, isOpenRound,
   NO_ROUND, ROUND_STATUS_LABEL,
 } from '@/lib/surveyRounds'
-import { INSPECTOR_OPTIONS, NOT_SENT, SURVEY_RESULT_OPTIONS, inspectorStatus } from '@/lib/surveyStatus'
+import { INSPECTOR_OPTIONS, NOT_SENT, SURVEY_RESULT_OPTIONS, NO_SURVEY_RESULT, REPORTED_AWAITING_DECISION, inspectorStatus, surveyResult } from '@/lib/surveyStatus'
+import { SOURCE_LABEL, SOURCE_OPTIONS } from '@/lib/sources'
 import { fetchReportsByBusiness } from '@/lib/surveyReports'
 import { Card, Button, Badge, Input, Select, SegmentedControl, EmptyState, LoadingMoreBanner, PageSkeleton, toast } from '@/components/ui'
 import type { BadgeTone } from '@/components/ui'
@@ -45,6 +46,12 @@ const OLDER_COLOR = '#8a97ab'
 const NONE_COLOR = '#dde3ea'
 const roundColor = (n: number) => ROUND_COLORS[(n - 1) % ROUND_SLOTS]
 
+// Ink on the light fills, white on the dark ones, so the count inside each
+// segment stays readable.
+const INK = '#0f1a28'
+const DARK_FILLS = new Set(['#257de0', '#008a17', '#6a4ce2'])
+const textOn = (fill: string) => (DARK_FILLS.has(fill) ? '#ffffff' : INK)
+
 type Segment = { key: string; label: string; color: string }
 
 export default function RoundsPage() {
@@ -62,7 +69,10 @@ export default function RoundsPage() {
   const [roundFilter, setRoundFilter] = useState(ALL)
   const [ratingFilter, setRatingFilter] = useState(ALL)
   const [statusFilter, setStatusFilter] = useState(ALL)
-  const [neighborhoodFilter, setNeighborhoodFilter] = useState<string | null>(null)
+  const [neighborhoodFilter, setNeighborhoodFilter] = useState(ALL)
+  const [typeFilter, setTypeFilter] = useState(ALL)
+  const [sourceFilter, setSourceFilter] = useState(ALL)
+  const [resultFilter, setResultFilter] = useState(ALL)
   const [search, setSearch] = useState('')
   const [chartMode, setChartMode] = useState<'status' | 'round'>('status')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -70,6 +80,7 @@ export default function RoundsPage() {
   const [editingNote, setEditingNote] = useState<{ number: number; value: string } | null>(null)
   const [confirmSend, setConfirmSend] = useState<SurveyRound | null>(null)
   const [finishing, setFinishing] = useState<{ round: SurveyRound; target: string } | null>(null)
+  const [deleting, setDeleting] = useState<{ round: SurveyRound; keepSent: boolean } | null>(null)
 
   const membersOf = (n: number) => businesses.filter(b => b.surveyRound === n)
 
@@ -85,24 +96,35 @@ export default function RoundsPage() {
   const replaceRound = (r: SurveyRound) => setRounds(prev => prev.map(x => x.number === r.number ? r : x))
 
   // ── Filters ─────────────────────────────────────────────────────────────
+  const types = useMemo(() => [...new Set(businesses.map(b => b.type).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'he')), [businesses])
+  const neighborhoods = useMemo(() => [...new Set(businesses.map(b => b.neighborhood).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'he')), [businesses])
+  // The same filters as כלל הנתונים (plus round). The chart applies all of
+  // them except the neighborhood, which it highlights instead.
   const matchesFilters = (b: Business) =>
     (roundFilter === ALL || roundKey(b) === roundFilter)
+    && (typeFilter === ALL || b.type === typeFilter)
+    && (sourceFilter === ALL || b.source === sourceFilter)
+    && (resultFilter === ALL || (resultFilter === REPORTED_AWAITING_DECISION ? !b.surveyResultDetail && reports.has(b.id) : surveyResult(b) === resultFilter))
     && (ratingFilter === ALL || (ratingFilter === INDICATION ? b.suspicionRating === 'גבוה' || b.suspicionRating === 'בינוני' : b.suspicionRating === ratingFilter))
     && (statusFilter === ALL || inspectorStatus(b) === statusFilter)
   // The chart ignores its own neighborhood pick (the picked bar is highlighted).
   const chartList = useMemo(() => businesses.filter(b => b.neighborhood && matchesFilters(b)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [businesses, roundFilter, ratingFilter, statusFilter])
+    [businesses, roundFilter, ratingFilter, statusFilter, typeFilter, sourceFilter, resultFilter, reports])
   const tableList = useMemo(() => {
     const q = search.trim().toLowerCase()
     return businesses
       .filter(b => matchesFilters(b)
-        && (neighborhoodFilter === null || b.neighborhood === neighborhoodFilter)
+        && (neighborhoodFilter === ALL || b.neighborhood === neighborhoodFilter)
         && (!q || [b.name, b.address, b.type, b.neighborhood].some(s => (s ?? '').toLowerCase().includes(q))))
       .sort((a, b) => (a.neighborhood || '').localeCompare(b.neighborhood || '', 'he') || a.address.localeCompare(b.address, 'he'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [businesses, roundFilter, ratingFilter, statusFilter, neighborhoodFilter, search])
-  const anyFilter = roundFilter !== ALL || ratingFilter !== ALL || statusFilter !== ALL || neighborhoodFilter !== null || !!search
+  }, [businesses, roundFilter, ratingFilter, statusFilter, typeFilter, sourceFilter, resultFilter, reports, neighborhoodFilter, search])
+  const anyFilter = [roundFilter, ratingFilter, statusFilter, typeFilter, sourceFilter, resultFilter, neighborhoodFilter].some(f => f !== ALL) || !!search
+  function clearFilters() {
+    setRoundFilter(ALL); setStatusFilter(ALL); setRatingFilter(ALL); setTypeFilter(ALL)
+    setSourceFilter(ALL); setResultFilter(ALL); setNeighborhoodFilter(ALL); setSearch('')
+  }
 
   // ── Chart: properties per neighborhood, by status or by round ───────────
   const visibleRoundNumbers = useMemo(() => rounds.slice(0, ROUND_SLOTS).map(r => r.number), [rounds])
@@ -184,15 +206,23 @@ export default function RoundsPage() {
     toast(`${roundLabel(round.number)} נשלח לסקירת שטח · ${ids.length.toLocaleString('he')} נכסים`)
   }
 
-  async function doDelete(round: SurveyRound) {
+  // A planned round is deleted after a plain confirmation; one that already
+  // went out opens a dialog asking what happens to its properties.
+  function askDelete(round: SurveyRound) {
+    if (round.status !== 'planning') { setDeleting({ round, keepSent: false }); return }
+    const n = membersOf(round.number).length
+    if (confirm(`למחוק את ${roundLabel(round.number)}?${n ? ` ${n} הנכסים שבו יחזרו ל"ללא סבב".` : ''}`)) doDelete(round, false)
+  }
+
+  async function doDelete(round: SurveyRound, keepSent: boolean) {
     const ids = membersOf(round.number).map(b => b.id)
-    if (!confirm(`למחוק את ${roundLabel(round.number)}?${ids.length ? ` ${ids.length} הנכסים שבו יחזרו ל"ללא סבב".` : ''}`)) return
     setBusy(true)
-    const err = await deleteRound(round, ids)
+    const res = await deleteRound(round, ids, keepSent)
     setBusy(false)
-    if (err) { alert(`שגיאה במחיקת הסבב: ${err}`); return }
+    setDeleting(null)
+    if ('error' in res) { alert(`שגיאה במחיקת הסבב: ${res.error}`); return }
     setRounds(prev => prev.filter(r => r.number !== round.number))
-    applyPatches(samePatch(ids, { sentToInspector: null, surveyRound: null }))
+    applyPatches(samePatch(ids, res.ok))
     if (roundFilter === String(round.number)) setRoundFilter(ALL)
     toast(`${roundLabel(round.number)} נמחק`)
   }
@@ -231,7 +261,7 @@ export default function RoundsPage() {
     applyPatches(samePatch(props.map(b => b.id), res.ok))
     setSelectedIds(new Set())
     const what = props.length === 1 ? props[0].name : `${props.length.toLocaleString('he')} נכסים`
-    toast(round ? `${what} → ${roundLabel(round.number)}${round.status === 'sent' ? ' · נשלח לסוקר' : ''}` : `${what} הוצאו מהסבב`)
+    toast(round ? `${what} ← ${roundLabel(round.number)}${round.status === 'sent' ? ' · נשלח לסוקר' : ''}` : `${what} הוצאו מהסבב`)
   }
 
   async function changeStatus(props: Business[], status: string) {
@@ -271,7 +301,7 @@ export default function RoundsPage() {
           <div className="flex items-center justify-between gap-3 flex-wrap px-4 sm:px-5 py-4 border-b border-hairline">
             <div>
               <span className="text-[14.5px] font-bold text-ink">סבבים</span>
-              <p className="text-[12px] text-subtle mt-0.5">בתכנון → נשלח לסקירת שטח → הסתיים · לחיצה על סבב מסננת את הדף</p>
+              <p className="text-[12px] text-subtle mt-0.5">בתכנון ← נשלח לסקירת שטח ← הסתיים · לחיצה על סבב מסננת את הדף</p>
             </div>
             <Button icon={<Plus size={15} strokeWidth={1.9} />} onClick={newRound} disabled={busy}>סבב חדש</Button>
           </div>
@@ -321,9 +351,6 @@ export default function RoundsPage() {
                           <Button className="h-9 px-3 text-[12.5px]" icon={<Send size={13} strokeWidth={1.9} />} disabled={busy || members.length === 0} onClick={() => setConfirmSend(r)}>
                             שלח לסקירת שטח
                           </Button>
-                          <Button variant="ghost" className="h-9 px-2.5 text-[12.5px] text-high" icon={<Trash2 size={13} strokeWidth={1.9} />} disabled={busy} onClick={() => doDelete(r)}>
-                            מחק
-                          </Button>
                         </>
                       )}
                       {r.status === 'sent' && (
@@ -331,6 +358,9 @@ export default function RoundsPage() {
                           סיים סבב
                         </Button>
                       )}
+                      <Button variant="ghost" className="h-9 px-2.5 text-[12.5px] text-high" icon={<Trash2 size={13} strokeWidth={1.9} />} disabled={busy} onClick={() => askDelete(r)}>
+                        מחק סבב
+                      </Button>
                     </div>
                   </div>
                 )
@@ -355,13 +385,26 @@ export default function RoundsPage() {
             <option value={INDICATION}>{INDICATION}</option>
             {RATINGS.map(r => <option key={r} value={r}>{r}</option>)}
           </Select>
-          {neighborhoodFilter && (
-            <button type="button" onClick={() => setNeighborhoodFilter(null)} className="h-9 inline-flex items-center gap-1.5 px-3 rounded-full bg-brand/10 text-brand text-[12.5px] font-semibold cursor-pointer">
-              שכונה: {neighborhoodFilter} <X size={13} />
-            </button>
-          )}
+          <Select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} aria-label="סוג עסק">
+            <option value={ALL}>כל סוגי העסק</option>
+            {types.map(t => <option key={t} value={t}>{t}</option>)}
+          </Select>
+          <Select value={neighborhoodFilter} onChange={e => setNeighborhoodFilter(e.target.value)} aria-label="שכונה">
+            <option value={ALL}>כל השכונות</option>
+            {neighborhoods.map(n => <option key={n} value={n}>{n}</option>)}
+          </Select>
+          <Select value={sourceFilter} onChange={e => setSourceFilter(e.target.value)} aria-label="מקור">
+            <option value={ALL}>כל המקורות</option>
+            {SOURCE_OPTIONS.map(o => <option key={o} value={o}>{SOURCE_LABEL[o]}</option>)}
+          </Select>
+          <Select value={resultFilter} onChange={e => setResultFilter(e.target.value)} aria-label="תוצאת סקר">
+            <option value={ALL}>כל תוצאות הסקר</option>
+            {SURVEY_RESULT_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+            <option value={REPORTED_AWAITING_DECISION}>{REPORTED_AWAITING_DECISION}</option>
+            <option value={NO_SURVEY_RESULT}>{NO_SURVEY_RESULT}</option>
+          </Select>
           {anyFilter && (
-            <Button variant="ghost" icon={<X size={14} strokeWidth={1.9} />} className="h-9" onClick={() => { setRoundFilter(ALL); setStatusFilter(ALL); setRatingFilter(ALL); setNeighborhoodFilter(null); setSearch('') }}>
+            <Button variant="ghost" icon={<X size={14} strokeWidth={1.9} />} className="h-9" onClick={clearFilters}>
               נקה סינון
             </Button>
           )}
@@ -399,28 +442,31 @@ export default function RoundsPage() {
                   <button
                     key={row.neighborhood}
                     type="button"
-                    onClick={() => setNeighborhoodFilter(picked ? null : row.neighborhood)}
+                    onClick={() => setNeighborhoodFilter(picked ? ALL : row.neighborhood)}
                     aria-pressed={picked}
-                    title={`${row.neighborhood}: ${parts.map(s => `${s.label} ${row.counts[s.key]}`).join(' · ')}`}
-                    className={`flex items-center gap-2 sm:gap-3 px-2 py-2 rounded-lg text-start cursor-pointer transition-opacity ${picked ? 'bg-brand/[0.06]' : 'hover:bg-canvas'} ${neighborhoodFilter && !picked ? 'opacity-50' : ''}`}
+                    className={`flex items-center gap-2 sm:gap-3 px-2 py-1.5 rounded-lg text-start cursor-pointer transition-opacity ${picked ? 'bg-brand/[0.06]' : 'hover:bg-canvas'} ${neighborhoodFilter !== ALL && !picked ? 'opacity-50' : ''}`}
                   >
                     <span className="w-[92px] sm:w-36 shrink-0 text-[13px] font-semibold text-ink truncate">{row.neighborhood}</span>
-                    <span className="flex-1 min-w-[40px] h-[20px]">
-                      <span className="flex h-full gap-[2px]" style={{ width: `${(row.total / chartMax) * 100}%`, minWidth: 6 }}>
-                        {parts.map((s, i) => (
+                    <span className="flex-1 min-w-[40px] h-[24px]">
+                      {/* Each segment carries its own count, so it keeps a minimum
+                          width (and the bar grows to fit) even for a single property. */}
+                      <span
+                        className="flex h-full gap-[2px] rounded-md overflow-hidden"
+                        style={{ width: `${(row.total / chartMax) * 100}%`, minWidth: parts.length * 28 }}
+                      >
+                        {parts.map(s => (
                           <span
                             key={s.key}
-                            className={`block h-full ${i === parts.length - 1 ? 'rounded-e-[4px]' : ''}`}
-                            style={{ flexGrow: row.counts[s.key], flexBasis: 0, minWidth: 3, background: s.color }}
                             title={`${row.neighborhood} · ${s.label}: ${row.counts[s.key]}`}
-                          />
+                            className="num flex items-center justify-center h-full min-w-[26px] text-[11.5px] font-bold"
+                            style={{ flex: `${row.counts[s.key]} 1 0`, background: s.color, color: textOn(s.color) }}
+                          >
+                            {row.counts[s.key]}
+                          </span>
                         ))}
                       </span>
                     </span>
-                    <span className="num w-10 shrink-0 text-[13px] font-bold text-ink">{row.total.toLocaleString('he')}</span>
-                    <span className="hidden md:inline num min-w-44 shrink-0 text-[11.5px] text-subtle whitespace-nowrap">
-                      {parts.map(s => `${row.counts[s.key]} ${s.label}`).join(' · ')}
-                    </span>
+                    <span className="num w-12 shrink-0 text-[13px] font-bold text-ink">{row.total.toLocaleString('he')}</span>
                   </button>
                 )
               })}
@@ -551,6 +597,35 @@ export default function RoundsPage() {
           </div>
         </Dialog>
       )}
+
+      {deleting && (() => {
+        const n = membersOf(deleting.round.number).length
+        return (
+          <Dialog title={`מחיקת ${roundLabel(deleting.round.number)}`} onClose={() => !busy && setDeleting(null)}>
+            <p className="text-[13.5px] text-charcoal leading-relaxed">
+              הסבב {deleting.round.status === 'done' ? 'הסתיים' : 'כבר נשלח לסקירת שטח'}
+              {n > 0 ? <> ויש בו <span className="num font-bold text-ink">{n.toLocaleString('he')}</span> נכסים. הם יעברו ל&quot;ללא סבב&quot;. מה יהיה הסטטוס שלהם?</> : ' ואין בו נכסים.'}
+            </p>
+            {n > 0 && (
+              <div className="flex flex-col gap-1.5 text-[13px]">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="delete-status" checked={!deleting.keepSent} onChange={() => setDeleting({ ...deleting, keepSent: false })} />
+                  חוזרים ל&quot;לא נשלח לסוקר&quot; (יוצאים מתוכנית העבודה של הסוקר)
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="delete-status" checked={deleting.keepSent} onChange={() => setDeleting({ ...deleting, keepSent: true })} />
+                  נשארים &quot;נשלח לסוקר&quot; בלי סבב
+                </label>
+                <span className="text-[12px] text-subtle">תוצאות סקר שכבר הוזנו נשמרות בכל מקרה.</span>
+              </div>
+            )}
+            <div className="flex gap-2">
+              <Button variant="secondary" className="text-high border-high/40" icon={<Trash2 size={14} strokeWidth={1.9} />} disabled={busy} onClick={() => doDelete(deleting.round, deleting.keepSent)}>{busy ? 'מוחק...' : 'מחק סבב'}</Button>
+              <Button variant="secondary" disabled={busy} onClick={() => setDeleting(null)}>ביטול</Button>
+            </div>
+          </Dialog>
+        )
+      })()}
 
       {finishing && (() => {
         const unchecked = membersOf(finishing.round.number).filter(b => !b.surveyResultDetail).length

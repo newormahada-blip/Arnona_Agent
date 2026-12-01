@@ -86,13 +86,18 @@ export async function updateRoundNote(number: number, note: string): Promise<str
   return error?.message ?? null
 }
 
-/** Deletes a round that is still being planned; its properties go back to "ללא סבב". */
-export async function deleteRound(round: SurveyRound, members: string[]): Promise<string | null> {
-  if (round.status !== 'planning') return 'אפשר למחוק רק סבב שנמצא בתכנון'
-  const err = await updateBusinesses(members, { sentToInspector: null, surveyRound: null })
-  if (err) return err
+/**
+ * Deletes a round; its properties go to "ללא סבב". By default they also go
+ * back to "לא נשלח" (as if the round never went out); with keepSent, the
+ * properties of a round that already went out stay "נשלח לסוקר" on their own.
+ * Survey results are kept either way. Returns the patch applied to them.
+ */
+export async function deleteRound(round: SurveyRound, members: string[], keepSent = false): Promise<Result<Patch>> {
+  const patch: Patch = { sentToInspector: keepSent && round.status !== 'planning' ? SENT : null, surveyRound: null }
+  const err = await updateBusinesses(members, patch)
+  if (err) return { error: err }
   const { error } = await supabase.from('survey_rounds').delete().eq('number', round.number)
-  return error?.message ?? null
+  return error ? { error: error.message } : { ok: patch }
 }
 
 /**
