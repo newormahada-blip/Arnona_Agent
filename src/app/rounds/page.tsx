@@ -153,11 +153,6 @@ export default function RoundsPage() {
       .sort((a, b) => b.total - a.total || a.neighborhood.localeCompare(b.neighborhood, 'he'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chartList, chartMode, visibleRoundNumbers])
-  const segmentTotals = useMemo(() => {
-    const t: Record<string, number> = {}
-    chartRows.forEach(r => Object.entries(r.counts).forEach(([k, n]) => { t[k] = (t[k] ?? 0) + n }))
-    return t
-  }, [chartRows])
   const chartMax = Math.max(1, ...chartRows.map(r => r.total))
 
   // ── Selection ───────────────────────────────────────────────────────────
@@ -426,7 +421,7 @@ export default function RoundsPage() {
               {segments.map(s => (
                 <span key={s.key} className="flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-sm" style={{ background: s.color }} />
-                  {s.label} <span className="num text-subtle">({(segmentTotals[s.key] ?? 0).toLocaleString('he')})</span>
+                  {s.label}
                 </span>
               ))}
             </div>
@@ -477,8 +472,14 @@ export default function RoundsPage() {
         {/* ── Properties ─────────────────────────────────────────────── */}
         <Card padded={false}>
           <div className="flex items-center gap-3 flex-wrap px-4 sm:px-5 py-3.5 border-b border-hairline">
-            <span className="text-[14.5px] font-bold text-ink">נכסים</span>
-            <span className="num text-[12.5px] text-subtle">{tableList.length.toLocaleString('he')} בסינון</span>
+            <div>
+              <span className="block text-[14.5px] font-bold text-ink">שיוך נכסים לסבבים ועדכון סטטוס</span>
+              <span className="block text-[12.5px] text-subtle mt-0.5">
+                {anyFilter
+                  ? <>מוצגים <span className="num font-semibold text-charcoal">{tableList.length.toLocaleString('he')}</span> מתוך <span className="num">{businesses.length.toLocaleString('he')}</span> נכסים</>
+                  : <><span className="num font-semibold text-charcoal">{businesses.length.toLocaleString('he')}</span> נכסים</>}
+              </span>
+            </div>
             <div className="relative flex-1 min-w-[200px] max-w-sm ms-auto">
               <Search size={15} className="absolute top-1/2 -translate-y-1/2 start-3 text-subtle pointer-events-none" />
               <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="חיפוש לפי שם, כתובת, סוג עסק" className="w-full ps-8 h-9 text-[13px]" />
