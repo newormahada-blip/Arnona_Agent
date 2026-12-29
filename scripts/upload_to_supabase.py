@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from arnona_common import (StreetTable, fetch_overrides, has_column, extract_links, link_fields,
-                           tidy_address, fetch_all, split_duplicates)
+                           tidy_address, fetch_all, split_duplicates, split_weak_evidence)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--report", required=True)
@@ -114,8 +114,6 @@ for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
     if changed:
         print(f"  neighborhood by street: {name} / {address}: {col(row, 'שכונה')} -> {neighborhood}")
     links = extract_links(lambda h: col(row, h))
-    if not links:
-        print(f"  warning: no verified link for {name} / {address}")
     records.append({
         "name":                name,
         "type":                col(row, "סוג העסק"),
@@ -130,6 +128,18 @@ for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
         "links":               links,
         "arnona_status":       map_status(col(row, "דירוג אינדיקציה")),
     })
+
+# Rows whose evidence can't show a business at the address are not uploaded
+# (no link, broken link, list pages only, address not in city data) —
+# evidence_rejection() in arnona_common.py.
+records, rejected_rows = split_weak_evidence(records)
+if rejected_rows:
+    print(f"Rejected (weak evidence): {len(rejected_rows)}")
+    for r in rejected_rows:
+        print(f"  - {r['name']} / {r['address']}: {r['rejection']}")
+if not records:
+    print("Nothing left to upload after the evidence check.")
+    sys.exit(0)
 
 # Compared by name + street + house number after normalizing (", ירושלים",
 # quotes, titles…) — see business_key() in arnona_common.py.
