@@ -135,6 +135,49 @@ def extract_links(get):
     return links[:5]
 
 
+# ------------------------------------------------------------ evidence rules
+# A row is not uploaded when its evidence can't show a business at the address.
+# Checked against the 77 agent indications the surveyor already visited
+# (12.2026): these rules drop 18 of them, and none was a real finding.
+#   - no link at all
+#   - a link that isn't a URL (e.g. spreadsheet XML that leaked into the cell)
+#   - only directory list pages (all lawyers in Jerusalem, search results…),
+#     which never show this business at this address
+#   - the address isn't in the city's data ("לא נמצאה")
+_URL = re.compile(r"^(https?://)?([a-z0-9-]+\.)+[a-z]{2,}(/\S*)?(\s+\([^()]*\))?$", re.IGNORECASE)
+_LIST_PAGE = re.compile(
+    r"d\.co\.il/h-c\d+"                       # d.co.il category listing
+    r"|easy\.co\.il/list/"                    # easy search results
+    r"|/recommended/?(\s|$)"                  # "recommended" listings
+    r"|b144\.co\.il/(?!b144_sip/)[^/\s]+/[^/\s]+/?(\s|$)",  # b144 category/city page
+    re.IGNORECASE)
+
+
+def evidence_rejection(links, matched_address):
+    """Why a row's evidence is too weak to upload, or None when it may go up."""
+    if not links:
+        return "אין קישור"
+    if any(not _URL.match(link.strip()) for link in links):
+        return "קישור לא תקין"
+    if all(_LIST_PAGE.search(link) for link in links):
+        return "רק קישור לדף רשימה כללי"
+    if (matched_address or "").strip() == "לא נמצאה":
+        return "הכתובת לא נמצאה בנתוני העירייה"
+    return None
+
+
+def split_weak_evidence(records):
+    """(kept, rejected) — rejected rows carry a 'rejection' reason."""
+    kept, rejected = [], []
+    for r in records:
+        why = evidence_rejection(r.get("links") or [], r.get("matched_address"))
+        if why:
+            rejected.append({**r, "rejection": why})
+        else:
+            kept.append(r)
+    return kept, rejected
+
+
 def link_fields(links, allow_extra=True):
     """link1..link5 for the DB row. Without the link4/link5 columns (migration
     not applied yet) only the first three are sent."""
