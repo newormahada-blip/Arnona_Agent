@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-export type BadgeTone = 'high' | 'mid' | 'check' | 'clear' | 'brand' | 'neutral'
+export type BadgeTone = 'high' | 'mid' | 'check' | 'clear' | 'brand' | 'plum' | 'neutral'
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   high:    'bg-high/10 text-high',
@@ -8,6 +8,7 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
   check:   'bg-check/10 text-check',
   clear:   'bg-clear/10 text-clear',
   brand:   'bg-brand/10 text-brand',
+  plum:    'bg-plum/10 text-plum',
   neutral: 'bg-ink/[0.06] text-charcoal',
 }
 

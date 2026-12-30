@@ -19,21 +19,23 @@ const NEIGHBORHOOD_DIMS = {
 const DIM_LABELS = { neighborhood: 'שכונה' }
 
 const isIndication = (b: Business) => b.suspicionRating === 'גבוה' || b.suspicionRating === 'בינוני'
-const SOURCE_SHORT: Record<BusinessSource, string> = { excel: 'סוכן', manual: 'ידני', promotion: 'קידום' }
+const SOURCE_SHORT: Record<BusinessSource, string> = { excel: 'סוכן', manual: 'ידני', promotion: 'קידום', registrar: 'רשם' }
+// Sources few neighborhoods have — left out of a row's text when it has none.
+const OCCASIONAL_SOURCES: BusinessSource[] = ['promotion', 'registrar']
 
 // Indication properties per neighborhood, split by where they came from —
-// the agent's reports, manual entry or the business promotion department —
-// so it's visible that all of them count.
+// the agent's reports, manual entry, the business promotion department or the
+// companies registrar — so it's visible that all of them count.
 function rankNeighborhoods(businesses: Business[]) {
   const byNeighborhood = new Map<string, Record<BusinessSource, number>>()
   businesses.forEach(b => {
     if (!b.neighborhood || !isIndication(b)) return
-    const row = byNeighborhood.get(b.neighborhood) ?? { excel: 0, manual: 0, promotion: 0 }
+    const row = byNeighborhood.get(b.neighborhood) ?? { excel: 0, manual: 0, promotion: 0, registrar: 0 }
     row[b.source] += 1
     byNeighborhood.set(b.neighborhood, row)
   })
   return [...byNeighborhood.entries()]
-    .map(([neighborhood, bySource]) => ({ neighborhood, bySource, count: bySource.excel + bySource.manual + bySource.promotion }))
+    .map(([neighborhood, bySource]) => ({ neighborhood, bySource, count: SOURCE_OPTIONS.reduce((sum, s) => sum + bySource[s], 0) }))
     .sort((a, b) => b.count - a.count)
 }
 
@@ -128,8 +130,9 @@ export default function NeighborhoodsPage() {
                     </div>
                   </div>
                   <span className="num w-[52px] sm:w-16 shrink-0 text-start text-[13px] font-bold text-brand"><AnimatedNumber value={r.count} /><span className="hidden sm:inline"> נכסים</span></span>
-                  <span className="hidden sm:inline num min-w-24 shrink-0 whitespace-nowrap text-start text-[11.5px] text-subtle">
-                    {SOURCE_OPTIONS.filter(s => s !== 'promotion' || r.bySource.promotion > 0).map(s => `${r.bySource[s]} ${SOURCE_SHORT[s]}`).join(' · ')}
+                  {/* Wide enough for all four sources, so every row's bar has the same full length. */}
+                  <span className="hidden sm:inline num min-w-[172px] shrink-0 whitespace-nowrap text-start text-[11.5px] text-subtle">
+                    {SOURCE_OPTIONS.filter(s => !OCCASIONAL_SOURCES.includes(s) || r.bySource[s] > 0).map(s => `${r.bySource[s]} ${SOURCE_SHORT[s]}`).join(' · ')}
                   </span>
                   <span className="num w-9 sm:w-12 shrink-0 text-start text-[12px] text-subtle">
                     <AnimatedNumber value={totalIndication > 0 ? Math.round((r.count / totalIndication) * 100) : 0} suffix="%" />

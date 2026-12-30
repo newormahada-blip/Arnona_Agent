@@ -9,7 +9,7 @@ import type { Business } from '@/lib/types'
 import { mapSuspicionRatingToStatus } from '@/lib/types'
 import { supabase, businessToDb } from '@/lib/supabase'
 import { useBusinesses } from '@/lib/useBusinesses'
-import { SOURCE_LABEL, SOURCE_OPTIONS, SOURCE_TONE } from '@/lib/sources'
+import { SOURCE_LABEL, SOURCE_OPTIONS, SOURCE_TONE, type BusinessSource } from '@/lib/sources'
 import { fetchRounds, roundLabel, roundKey, formatRoundDate, NO_ROUND, ROUND_STATUS_LABEL } from '@/lib/surveyRounds'
 import { JERUSALEM_NEIGHBORHOODS } from '@/lib/neighborhoods'
 import { setCache } from '@/lib/cache'
@@ -314,6 +314,12 @@ export default function BusinessesPage() {
               <label className="block text-[12px] font-semibold text-charcoal mb-1">דירוג אינדיקציה</label>
               <Select value={editForm.suspicionRating || 'דרוש בדיקה'} onChange={e => setEditForm(f => ({ ...f, suspicionRating: e.target.value }))} className="w-full">
                 {ALL_RATINGS.map(r => <option key={r} value={r}>{r}</option>)}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-charcoal mb-1">מקור</label>
+              <Select value={editForm.source ?? b.source} onChange={e => setEditForm(f => ({ ...f, source: e.target.value as BusinessSource }))} className="w-full">
+                {SOURCE_OPTIONS.map(s => <option key={s} value={s}>{SOURCE_LABEL[s]}</option>)}
               </Select>
             </div>
             <EditField label="קישור 1" value={editForm.link1 ?? ''} onChange={v => setEditForm(f => ({ ...f, link1: v }))} />

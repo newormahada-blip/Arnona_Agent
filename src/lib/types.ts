@@ -25,7 +25,7 @@ export interface Business {
    * round is being planned, "נשלח לסוקר" once it went out (see surveyRounds.ts).
    */
   surveyRound: number | null
-  source: 'manual' | 'excel' | 'promotion'
+  source: 'manual' | 'excel' | 'promotion' | 'registrar'
 }
 
 /** Where a field-trip round stands: being planned, out with the surveyor, or closed. */

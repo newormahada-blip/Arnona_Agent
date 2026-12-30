@@ -39,6 +39,9 @@
   --color-check: #5b6478;
   --color-clear: #0f7a4a;
 
+  /* Category (not a status): the רשם החברות source */
+  --color-plum: #a21caf;
+
   --font-sans: var(--font-assistant), 'Assistant', 'Segoe UI', Arial, sans-serif;
   --font-num:  var(--font-heebo), 'Heebo', var(--font-sans);
 }

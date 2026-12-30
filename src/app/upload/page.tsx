@@ -38,12 +38,12 @@ const SORTED_NEIGHBORHOODS = [...JERUSALEM_NEIGHBORHOODS].sort((a, b) => a.local
 type Step = 'upload' | 'mapping' | 'validate' | 'done'
 type Mode = 'file' | 'manual'
 // Where the uploaded businesses came from. A file is the agent's report unless
-// it came from the business promotion department; a manual entry is a city
-// employee's unless it came from that department.
-type FileSource = Extract<BusinessSource, 'excel' | 'promotion'>
-type ManualSource = Extract<BusinessSource, 'manual' | 'promotion'>
-const FILE_SOURCES: FileSource[] = ['excel', 'promotion']
-const MANUAL_SOURCES: ManualSource[] = ['manual', 'promotion']
+// it came from the business promotion department or the companies registrar; a
+// manual entry is a city employee's unless it came from one of those two.
+type FileSource = Extract<BusinessSource, 'excel' | 'promotion' | 'registrar'>
+type ManualSource = Extract<BusinessSource, 'manual' | 'promotion' | 'registrar'>
+const FILE_SOURCES: FileSource[] = ['excel', 'promotion', 'registrar']
+const MANUAL_SOURCES: ManualSource[] = ['manual', 'promotion', 'registrar']
 
 // Fields shown in the manual-entry form — same set as FIELD_DEFS minus
 // noSuspicionReason, which the manual flow doesn't collect.
@@ -1063,12 +1063,6 @@ export default function UploadPage() {
                       </li>
                     ))}
                   </ul>
-                  <label className="mt-3.5 flex items-center gap-2.5 text-[13px]">
-                    <span className="font-semibold text-ink">מקור הקבצים</span>
-                    <Select value={fileSource} onChange={e => setFileSource(e.target.value as FileSource)} disabled={parsing}>
-                      {FILE_SOURCES.map(s => <option key={s} value={s}>{SOURCE_LABEL[s]}</option>)}
-                    </Select>
-                  </label>
                   <div className="mt-3.5 flex items-center gap-3">
                     <Button onClick={() => goToMapping(readyFiles)} disabled={parsing || readyFiles.length === 0}>
                       {parsing ? 'קורא קבצים…' : readyFiles.length === 1 ? 'המשך למיפוי עמודות' : `המשך למיפוי עמודות (${readyFiles.length} קבצים)`}
@@ -1174,6 +1168,15 @@ export default function UploadPage() {
                 זוהו אוטומטית <span className="num">{mappedCount}</span> מתוך <span className="num">{FIELD_DEFS.length}</span>
               </Badge>
             </div>
+
+            {/* Chosen here and not next to the file list: once every file is read
+                the wizard moves on to this step by itself. */}
+            <label className="px-5 py-3.5 border-b border-hairline flex items-center gap-3 flex-wrap text-[13px]">
+              <span className="font-semibold text-ink">{readyFiles.length > 1 ? 'מקור הקבצים' : 'מקור הקובץ'}</span>
+              <Select value={fileSource} onChange={e => setFileSource(e.target.value as FileSource)} disabled={checking}>
+                {FILE_SOURCES.map(s => <option key={s} value={s}>{SOURCE_LABEL[s]}</option>)}
+              </Select>
+            </label>
 
             <div className="p-3 flex flex-col gap-1 max-h-[520px] overflow-auto">
               {FIELD_DEFS.map(fd => {
